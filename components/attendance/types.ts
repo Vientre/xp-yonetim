@@ -2,6 +2,8 @@ export interface Employee {
   id: string
   name: string
   businessId: string
+  hourlyRate: number
+  overtimeMultiplier: number
 }
 
 export interface AttendanceEntry {
@@ -43,4 +45,5 @@ export interface EmployeeAttendanceTotal {
   deduction: number
   mesai: number
   repair: number
+  hourlyRate: number
 }

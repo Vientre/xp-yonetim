@@ -32,7 +32,7 @@ export function AttendanceRecords({
           <CardContent className="p-0">
             <table className="w-full text-sm">
               <thead><tr className="border-b bg-gray-50">
-                {["Personel", "Saat", "Mesai", "Yemek", "Tip", "Tamirat", "Kesinti"].map((heading, index) => (
+                {["Personel", "Saat", "Mesai", "Yemek", "Tip", "Tamirat", "Kesinti", "Tahmini Ücret"].map((heading, index) => (
                   <th key={heading} className={`${index ? "text-right" : "text-left"} px-4 py-2 text-xs font-medium text-muted-foreground`}>{heading}</th>
                 ))}
               </tr></thead>
@@ -46,6 +46,9 @@ export function AttendanceRecords({
                     <td className="px-4 py-2 text-right text-xs">{total.tip > 0 ? formatCurrency(total.tip) : "-"}</td>
                     <td className="px-4 py-2 text-right text-xs text-emerald-600">{total.repair > 0 ? formatCurrency(total.repair) : "-"}</td>
                     <td className="px-4 py-2 text-right text-xs text-red-600">{total.deduction > 0 ? formatCurrency(total.deduction) : "-"}</td>
+                    <td className="px-4 py-2 text-right text-xs font-semibold text-violet-700">
+                      {total.hourlyRate > 0 ? formatCurrency((total.hours + total.mesai) * total.hourlyRate) : <span className="text-slate-300">—</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

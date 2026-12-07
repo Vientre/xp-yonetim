@@ -1,10 +1,14 @@
 "use client"
 
 import { useEffect, useState, useCallback } from "react"
-import { Card, CardContent } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Users } from "lucide-react"
+import { Textarea } from "@/components/ui/textarea"
+import { MessageSquare, Save, Users } from "lucide-react"
 import { toast } from "sonner"
 import { formatDate } from "@/lib/utils"
 import { format } from "date-fns"
@@ -16,6 +20,54 @@ import type { AttendanceEntry, Employee, EntryRow } from "@/components/attendanc
 import { calculateEmployeeTotals, createEmptyRow } from "@/components/attendance/utils"
 
 const emptyRow = createEmptyRow
+
+// ─── Text Parser ─────────────────────────────────────────────────────────────
+
+const TR_DAYS: Record<string, number> = {
+  pazartesi: 0, salı: 1, çarşamba: 2, perşembe: 3, cuma: 4, cumartesi: 5, pazar: 6,
+}
+
+interface ParsedDay {
+  day: string
+  date: string
+  entries: Array<{ employeeName: string; hoursWorked: number }>
+}
+
+function getMondayOfWeek(date: Date = new Date()): string {
+  const d = new Date(date)
+  const day = d.getDay()
+  d.setDate(d.getDate() + (day === 0 ? -6 : 1 - day))
+  return format(d, "yyyy-MM-dd")
+}
+
+function parseAttendanceText(text: string, weekStart: string): ParsedDay[] {
+  const normalized = text.toLowerCase().trim()
+  const dayPattern = new RegExp(`\\b(${Object.keys(TR_DAYS).join("|")})\\b`, "g")
+  const matches: Array<{ day: string; index: number }> = []
+  let m
+  while ((m = dayPattern.exec(normalized)) !== null) matches.push({ day: m[1], index: m.index })
+  if (matches.length === 0) return []
+
+  const weekStartDate = new Date(weekStart + "T00:00:00")
+  return matches.flatMap(({ day, index }, i) => {
+    const end = i + 1 < matches.length ? matches[i + 1].index : normalized.length
+    const tokens = normalized.slice(index + day.length, end).trim().split(/\s+/).filter(Boolean)
+    const entries: Array<{ employeeName: string; hoursWorked: number }> = []
+    let j = 0
+    while (j < tokens.length) {
+      if (isNaN(Number(tokens[j]))) {
+        const name = tokens[j]
+        const hours = j + 1 < tokens.length ? parseFloat(tokens[j + 1]) : NaN
+        if (!isNaN(hours)) { entries.push({ employeeName: name.charAt(0).toUpperCase() + name.slice(1), hoursWorked: hours }); j += 2 }
+        else j++
+      } else j++
+    }
+    if (entries.length === 0) return []
+    const date = new Date(weekStartDate)
+    date.setDate(weekStartDate.getDate() + TR_DAYS[day])
+    return [{ day, date: format(date, "yyyy-MM-dd"), entries }]
+  })
+}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -36,11 +88,19 @@ export default function AttendancePage() {
   const [showEmpPanel, setShowEmpPanel] = useState(false)
   const [newEmpName, setNewEmpName] = useState("")
   const [newEmpBizId, setNewEmpBizId] = useState<string>(BUSINESSES[0].id)
+  const [newEmpHourlyRate, setNewEmpHourlyRate] = useState(0)
   const [addingEmp, setAddingEmp] = useState(false)
   const [deletingEmp, setDeletingEmp] = useState<string | null>(null)
 
   // Edit mode (single row)
   const [editEntry, setEditEntry] = useState<AttendanceEntry | null>(null)
+
+  // Text entry
+  const [textBizId, setTextBizId] = useState("")
+  const [textWeekStart, setTextWeekStart] = useState(getMondayOfWeek)
+  const [attendanceText, setAttendanceText] = useState("")
+  const [parsedDays, setParsedDays] = useState<ParsedDay[] | null>(null)
+  const [textSaving, setTextSaving] = useState(false)
 
   // Bulk delete
   const [bulkBizId, setBulkBizId] = useState("")
@@ -75,12 +135,12 @@ export default function AttendancePage() {
       const res = await fetch("/api/employees", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newEmpName.trim(), businessId: newEmpBizId }),
+        body: JSON.stringify({ name: newEmpName.trim(), businessId: newEmpBizId, hourlyRate: newEmpHourlyRate }),
       })
       if (!res.ok) { toast.error("Eklenemedi"); return }
       const emp: Employee = await res.json()
       setAllEmployees((prev) => [...prev, emp].sort((a, b) => a.name.localeCompare(b.name, "tr")))
-      setNewEmpName("")
+      setNewEmpName(""); setNewEmpHourlyRate(0)
       toast.success(`${emp.name} eklendi`)
     } finally { setAddingEmp(false) }
   }
@@ -94,6 +154,37 @@ export default function AttendancePage() {
       setAllEmployees((prev) => prev.filter((e) => e.id !== emp.id))
       toast.success("Personel silindi")
     } finally { setDeletingEmp(null) }
+  }
+
+  // ── Text entry ──
+  function handleParseText() {
+    if (!textBizId) { toast.error("İşletme seçin"); return }
+    if (!attendanceText.trim()) { toast.error("Metin girin"); return }
+    const result = parseAttendanceText(attendanceText, textWeekStart)
+    if (result.length === 0) { toast.error("Hiç giriş bulunamadı — format: 'pazartesi kübra 7 gizem 6'"); return }
+    setParsedDays(result)
+  }
+
+  async function handleTextSave() {
+    if (!parsedDays?.length) return
+    setTextSaving(true)
+    let saved = 0, failed = 0
+    for (const day of parsedDays) {
+      for (const entry of day.entries) {
+        try {
+          const res = await fetch("/api/attendance", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ businessId: textBizId, date: day.date, employeeName: entry.employeeName, hoursWorked: entry.hoursWorked, mealAmount: 0, tipAmount: 0, deductionAmount: 0, mesai: 0, repairAmount: 0, notes: "" }),
+          })
+          if (res.ok) saved++; else failed++
+        } catch { failed++ }
+      }
+    }
+    if (saved > 0) toast.success(`${saved} kayıt kaydedildi${failed > 0 ? `, ${failed} başarısız` : ""}`)
+    else toast.error("Kaydedilemedi")
+    setAttendanceText(""); setParsedDays(null); fetchAll()
+    setTextSaving(false)
   }
 
   // ── Batch row helpers ──
@@ -215,7 +306,7 @@ export default function AttendancePage() {
   const thisMonth = format(new Date(), "yyyy-MM")
   const thisMonthEntries = entries.filter((e) => e.date.startsWith(thisMonth))
   const totalHours = thisMonthEntries.reduce((s, e) => s + e.hoursWorked, 0)
-  const empTotals = calculateEmployeeTotals(thisMonthEntries)
+  const empTotals = calculateEmployeeTotals(thisMonthEntries, allEmployees)
 
   if (fetching) return <div className="space-y-4"><Skeleton className="h-8 w-48" /><Skeleton className="h-96 w-full" /></div>
 
@@ -233,11 +324,64 @@ export default function AttendancePage() {
         </Button>
       </div>
 
+      {/* Text Entry */}
+      <Card className="border-green-200 bg-green-50/30">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-green-600" />
+            Metin ile Gir
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs">İşletme *</Label>
+              <Select value={textBizId} onValueChange={setTextBizId}>
+                <SelectTrigger className="bg-white"><SelectValue placeholder="Seçin..." /></SelectTrigger>
+                <SelectContent>{BUSINESSES.map((b) => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Hafta Başlangıcı (Pazartesi)</Label>
+              <Input type="date" value={textWeekStart} onChange={(e) => { setTextWeekStart(e.target.value); setParsedDays(null) }} className="bg-white" />
+            </div>
+          </div>
+          <Textarea
+            placeholder="pazartesi kübra 7 gizem 6 sena 5 salı kübra 7 deniz 5"
+            value={attendanceText}
+            onChange={(e) => { setAttendanceText(e.target.value); setParsedDays(null) }}
+            rows={3} className="bg-white text-sm resize-none"
+          />
+          <Button type="button" variant="outline" size="sm" onClick={handleParseText} className="gap-1.5">
+            <MessageSquare className="h-3.5 w-3.5" /> Analiz Et
+          </Button>
+          {parsedDays && parsedDays.length > 0 && (
+            <div className="space-y-2 pt-1">
+              {parsedDays.map((pd) => (
+                <div key={pd.day + pd.date} className="rounded border border-slate-200 bg-white p-3">
+                  <p className="mb-1.5 text-xs font-semibold capitalize text-slate-600">{pd.day} — {formatDate(pd.date)}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {pd.entries.map((e, i) => (
+                      <span key={i} className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs text-green-800">{e.employeeName} · {e.hoursWorked}s</span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <Button onClick={handleTextSave} disabled={textSaving} className="w-full">
+                <Save className="mr-2 h-4 w-4" />
+                {textSaving ? "Kaydediliyor..." : `Tümünü Kaydet (${parsedDays.reduce((s, d) => s + d.entries.length, 0)} giriş)`}
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       <AttendanceManagement
         showEmployeePanel={showEmpPanel}
         employees={allEmployees}
         newEmployeeName={newEmpName}
         newEmployeeBusinessId={newEmpBizId}
+        newEmployeeHourlyRate={newEmpHourlyRate}
         addingEmployee={addingEmp}
         deletingEmployeeId={deletingEmp}
         bulkBusinessId={bulkBizId}
@@ -245,8 +389,10 @@ export default function AttendancePage() {
         bulkDeleting={bulkDeleting}
         onNewEmployeeNameChange={setNewEmpName}
         onNewEmployeeBusinessChange={setNewEmpBizId}
+        onNewEmployeeHourlyRateChange={setNewEmpHourlyRate}
         onAddEmployee={addEmployee}
         onDeleteEmployee={(employee) => void deleteEmployee(employee)}
+        onEmployeeRateUpdated={(id, rate) => setAllEmployees((prev) => prev.map((e) => e.id === id ? { ...e, hourlyRate: rate } : e))}
         onBulkBusinessChange={setBulkBizId}
         onBulkMonthChange={setBulkMonth}
         onBulkDelete={() => void handleBulkDelete()}
@@ -286,6 +432,7 @@ export default function AttendancePage() {
           setDate={setDate}
           rows={rows}
           setRows={setRows}
+          allEmployees={allEmployees}
           businessEmployees={bizEmployees}
           updateRow={updateRow}
           selectEmployee={selectEmployee}

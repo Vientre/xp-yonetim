@@ -13,7 +13,7 @@ import { formatDate } from "@/lib/utils"
 import type { AttendanceEntry, Employee, EntryRow } from "./types"
 import { createEmptyRow as emptyRow } from "./utils"
 
-export function AttendanceForms({ editEntry, setEditEntry, saving, onEditSave, businessId, setBusinessId, date, setDate, rows, setRows, businessEmployees, updateRow, selectEmployee, removeRow, addRow, onBatchSave }: {
+export function AttendanceForms({ editEntry, setEditEntry, saving, onEditSave, businessId, setBusinessId, date, setDate, rows, setRows, allEmployees, businessEmployees, updateRow, selectEmployee, removeRow, addRow, onBatchSave }: {
   editEntry: AttendanceEntry | null
   setEditEntry: Dispatch<SetStateAction<AttendanceEntry | null>>
   saving: boolean
@@ -24,6 +24,7 @@ export function AttendanceForms({ editEntry, setEditEntry, saving, onEditSave, b
   setDate: (value: string) => void
   rows: EntryRow[]
   setRows: Dispatch<SetStateAction<EntryRow[]>>
+  allEmployees: Employee[]
   businessEmployees: Employee[]
   updateRow: (index: number, patch: Partial<EntryRow>) => void
   selectEmployee: (index: number, employeeId: string) => void
@@ -115,7 +116,11 @@ export function AttendanceForms({ editEntry, setEditEntry, saving, onEditSave, b
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs">İşletme *</Label>
-              <Select value={businessId} onValueChange={(v) => { setBusinessId(v); setRows([emptyRow()]) }}>
+              <Select value={businessId} onValueChange={(v) => {
+                setBusinessId(v)
+                const emps = allEmployees.filter((e) => e.businessId === v)
+                setRows(emps.length > 0 ? emps.map((emp) => ({ ...emptyRow(), employeeId: emp.id, employeeName: emp.name })) : [emptyRow()])
+              }}>
                 <SelectTrigger><SelectValue placeholder="Seçin..." /></SelectTrigger>
                 <SelectContent>
                   {BUSINESSES.map((b) => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
