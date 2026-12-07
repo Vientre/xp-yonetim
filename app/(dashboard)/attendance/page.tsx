@@ -41,32 +41,26 @@ function getMondayOfWeek(date: Date = new Date()): string {
 }
 
 function parseAttendanceText(text: string, weekStart: string): ParsedDay[] {
-  const normalized = text.toLowerCase().trim()
-  const dayPattern = new RegExp(`\\b(${Object.keys(TR_DAYS).join("|")})\\b`, "g")
-  const matches: Array<{ day: string; index: number }> = []
-  let m
-  while ((m = dayPattern.exec(normalized)) !== null) matches.push({ day: m[1], index: m.index })
-  if (matches.length === 0) return []
-
+  const tokens = text.toLowerCase().trim().split(/[\s\n,]+/).filter(Boolean)
   const weekStartDate = new Date(weekStart + "T00:00:00")
-  return matches.flatMap(({ day, index }, i) => {
-    const end = i + 1 < matches.length ? matches[i + 1].index : normalized.length
-    const tokens = normalized.slice(index + day.length, end).trim().split(/\s+/).filter(Boolean)
-    const entries: Array<{ employeeName: string; hoursWorked: number }> = []
-    let j = 0
-    while (j < tokens.length) {
-      if (isNaN(Number(tokens[j]))) {
-        const name = tokens[j]
-        const hours = j + 1 < tokens.length ? parseFloat(tokens[j + 1]) : NaN
-        if (!isNaN(hours)) { entries.push({ employeeName: name.charAt(0).toUpperCase() + name.slice(1), hoursWorked: hours }); j += 2 }
-        else j++
-      } else j++
-    }
-    if (entries.length === 0) return []
-    const date = new Date(weekStartDate)
-    date.setDate(weekStartDate.getDate() + TR_DAYS[day])
-    return [{ day, date: format(date, "yyyy-MM-dd"), entries }]
-  })
+  const result: ParsedDay[] = []
+  let current: ParsedDay | null = null
+  let i = 0
+  while (i < tokens.length) {
+    const token = tokens[i]
+    if (token in TR_DAYS) {
+      if (current && current.entries.length > 0) result.push(current)
+      const date = new Date(weekStartDate)
+      date.setDate(weekStartDate.getDate() + TR_DAYS[token])
+      current = { day: token, date: format(date, "yyyy-MM-dd"), entries: [] }
+      i++
+    } else if (current && isNaN(Number(token)) && i + 1 < tokens.length && !isNaN(Number(tokens[i + 1]))) {
+      current.entries.push({ employeeName: token.charAt(0).toUpperCase() + token.slice(1), hoursWorked: parseFloat(tokens[i + 1]) })
+      i += 2
+    } else { i++ }
+  }
+  if (current && current.entries.length > 0) result.push(current)
+  return result
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
